@@ -10,6 +10,10 @@ import { AddressFields } from '../../components/AddressFields';
 import { MapPin } from '../../components/MapPin';
 import { Button, Check, Field, Input, MoneyInput, Section, Select, TextArea } from '../../components/ui';
 import { toast } from '../../lib/events';
+import { useSettings } from '../../data/settings';
+import { isGoogleConfigured } from '../../integrations/google/auth';
+import { fillFromContact } from '../../integrations/google/contacts';
+import { GoogleContactPicker } from './GoogleContactPicker';
 
 export function ClientEditPage() {
   const { id } = useParams();
@@ -17,6 +21,8 @@ export function ClientEditPage() {
   const nav = useNavigate();
   const [draft, setDraft] = useState<ClientDraft | null>(id ? null : blankClient());
   const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const settings = useSettings();
 
   useEffect(() => {
     if (id && existing && !draft) setDraft(structuredClone(existing));
@@ -50,6 +56,43 @@ export function ClientEditPage() {
       }
     >
       <div className="stack">
+        {isGoogleConfigured() ? (
+          draft.google?.resourceName ? (
+            <div className="callout small row wrap">
+              <span className="grow">
+                🔗 Linked to a Google contact.{' '}
+                {settings.google.autoPushContacts
+                  ? 'Changes you save here update the contact, and changes made in Google come back here.'
+                  : 'Changes made in Google come back here. Sending changes to Google is switched off in Settings.'}
+              </span>
+              {!id ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setDraft(blankClient());
+                    setPicker(true);
+                  }}
+                >
+                  Choose a different contact
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <Button block onClick={() => setPicker(true)}>
+              📇 {id ? 'Link to a Google contact' : 'Choose from Google Contacts'}
+            </Button>
+          )
+        ) : null}
+        <GoogleContactPicker
+          open={picker}
+          onClose={() => setPicker(false)}
+          onPick={(p) => {
+            setDraft(fillFromContact(p, draft));
+            setPicker(false);
+            toast(id ? 'Linked. Details only Google had were added.' : 'Filled in from Google Contacts', 'success');
+          }}
+        />
         <div className="card stack">
           <div className="row wrap">
             <Select aria-label="Client type" value={draft.kind} onChange={(e) => set('kind', e.target.value as ClientDraft['kind'])} style={{ width: 'auto' }}>
