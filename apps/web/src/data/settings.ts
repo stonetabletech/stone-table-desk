@@ -48,7 +48,8 @@ export function useSettings(): AppSettings {
   // memoised so effects that depend on settings don't re-run every render
   return useMemo(() => {
     const s = fromRow(row?.value);
-    cached = s;
+    // undefined = still loading: don't replace the real snapshot with defaults meanwhile
+    if (row !== undefined) cached = s;
     return s;
   }, [row]);
 }

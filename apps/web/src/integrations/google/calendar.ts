@@ -78,9 +78,13 @@ export async function refreshExternalEvents(from: Date, to: Date): Promise<numbe
   const calendars = await listCalendars().catch((e) => {
     throw e;
   });
-  const wanted = s.google.busyCalendarIds.length
-    ? calendars.filter((c) => s.google.busyCalendarIds.includes(c.id) || c.id === s.google.businessCalendarId)
-    : calendars.filter((c) => c.primary);
+  // Settings store your main calendar as "primary"; Google lists it under your email address.
+  const keyOf = (c: GCalendar) => (c.primary ? 'primary' : c.id);
+  const ticked = s.google.busyCalendarIds;
+  const business = s.google.businessCalendarId || 'primary';
+  const wanted = calendars.filter((c) =>
+    ticked.length ? ticked.includes(keyOf(c)) || ticked.includes(c.id) || keyOf(c) === business || c.id === business : c.primary || c.id === business,
+  );
   const events: ExternalEvent[] = [];
   for (const cal of wanted) {
     const items = await fetchEvents(cal.id, from, to);

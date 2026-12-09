@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   addDays,
@@ -23,10 +23,10 @@ import {
 import { Page } from '../../app/Page';
 import { useClients, useNow, useOnline } from '../../data/hooks';
 import { useSettings } from '../../data/settings';
-import { isGoogleConfigured } from '../../integrations/google/auth';
+import { connectGoogle, hasValidToken, isGoogleConfigured } from '../../integrations/google/auth';
 import { refreshExternalEvents } from '../../integrations/google/calendar';
 import { Badge, Button, Chip, cx, Sheet, Spinner } from '../../components/ui';
-import { toast } from '../../lib/events';
+import { on, toast } from '../../lib/events';
 import { busyIntervals, suggestSlots, useAppointmentsBetween, useExternalBetween, workWindow } from './shared';
 
 const PX_PER_MIN = 1.1;
@@ -50,21 +50,34 @@ export function CalendarPage() {
   const appts = useAppointmentsBetween(rangeFrom, rangeTo);
   const ext = useExternalBetween(rangeFrom, rangeTo);
 
+  const inFlight = useRef(false);
   const refresh = async (quiet = false) => {
-    if (!isGoogleConfigured() || !navigator.onLine) return;
+    if (!isGoogleConfigured() || !navigator.onLine || inFlight.current) return;
+    inFlight.current = true;
     setSyncing(true);
     try {
       await refreshExternalEvents(addDays(rangeFrom, -1), addDays(rangeTo, 1));
     } catch (e) {
       if (!quiet) toast(e instanceof Error ? e.message : 'Google Calendar refresh failed', 'error');
     } finally {
+      inFlight.current = false;
       setSyncing(false);
     }
   };
   useEffect(() => {
     void refresh(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeFrom.getTime(), online]);
+  }, [rangeFrom.getTime(), online, settings.google.clientId]);
+  // Coming back to the app (e.g. from Google Calendar) picks up events added there.
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === 'visible' && void refresh(true);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeFrom.getTime()]);
+  const [, bump] = useState(0);
+  useEffect(() => on('google.status', () => bump((n) => n + 1)), []);
+  const needsReconnect = isGoogleConfigured() && !hasValidToken();
 
   return (
     <Page
@@ -89,6 +102,21 @@ export function CalendarPage() {
           </Button>
           <Button onClick={() => setSlotSheet(true)}>🔎 Next free slot</Button>
         </div>
+        {needsReconnect ? (
+          <div className="callout small row wrap">
+            <span className="grow">Google’s sign-in has expired (it lasts an hour), so your personal calendar isn’t showing.</span>
+            <Button
+              size="sm"
+              onClick={() =>
+                void connectGoogle()
+                  .then(() => refresh())
+                  .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), 'error'))
+              }
+            >
+              Reconnect Google
+            </Button>
+          </div>
+        ) : null}
         {view === 'day' ? (
           <>
             <WeekStrip day={day} onDay={setDay} appts={appts} />
