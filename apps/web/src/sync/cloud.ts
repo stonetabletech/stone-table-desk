@@ -8,7 +8,7 @@
  *
  * Vault entries are already encrypted on the device, so the server only stores ciphertext.
  */
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { nowISO } from '@stt/core';
 import { db, getMeta, setMeta, SYNC_TABLES, type SyncTable } from '../data/db';
 import { mediaRepo } from '../data/repos';
@@ -18,8 +18,28 @@ import { registerTask, enqueue } from './tasks';
 
 let client: SupabaseClient | null = null;
 let clientKey = '';
-let syncing = false;
+let running: Promise<void> | null = null;
+let queued: Promise<void> | null = null;
 let timer: number | undefined;
+let live: RealtimeChannel | null = null;
+
+/**
+ * The business's own cloud project, built into the website (apps/web/.env.production) so any
+ * browser only needs an email and password. Both values are public by design: the data is
+ * protected by sign-in and the database's row-level security, not by keeping these secret.
+ */
+const BUILT_IN_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '');
+const BUILT_IN_KEY = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '');
+export const hasBuiltInCloud = !!(BUILT_IN_URL && BUILT_IN_KEY);
+
+/** The project this device talks to: its own settings if filled in, else the built-in one. */
+export function cloudConfig(): { url: string; key: string; builtIn: boolean } | null {
+  const p = getPrefs();
+  const own = !!(p.supabaseUrl && p.supabaseAnonKey);
+  const url = normaliseSupabaseUrl(own ? p.supabaseUrl : BUILT_IN_URL);
+  const key = (own ? p.supabaseAnonKey : BUILT_IN_KEY).trim();
+  return url && key ? { url, key, builtIn: !own } : null;
+}
 
 /**
  * The project URL is just "https://<ref>.supabase.co". People often paste the REST endpoint
@@ -41,13 +61,13 @@ export function normaliseSupabaseUrl(raw: string): string | null {
 }
 
 export async function getSupabase(): Promise<SupabaseClient | null> {
-  const p = getPrefs();
-  const url = normaliseSupabaseUrl(p.supabaseUrl ?? '');
-  if (!url || !p.supabaseAnonKey) return null;
-  const key = `${url}|${p.supabaseAnonKey}`;
+  const cfg = cloudConfig();
+  if (!cfg) return null;
+  const key = `${cfg.url}|${cfg.key}`;
   if (!client || key !== clientKey) {
+    void stopLiveUpdates();
     const { createClient } = await import('@supabase/supabase-js');
-    client = createClient(url, p.supabaseAnonKey.trim(), {
+    client = createClient(cfg.url, cfg.key, {
       auth: { persistSession: true, autoRefreshToken: true, storageKey: 'stt.supabase.auth' },
     });
     clientKey = key;
@@ -66,7 +86,7 @@ export async function cloudUser(): Promise<{ id: string; email?: string } | null
 /** Signs in (or creates the account). Returns false when Supabase wants the email confirmed first. */
 export async function cloudSignIn(email: string, password: string, createAccount = false): Promise<boolean> {
   const supa = await getSupabase();
-  if (!supa) throw new Error('Enter your Supabase project URL and publishable key first.');
+  if (!supa) throw new Error('Cloud sync isn’t set up on this website yet.');
   const res = createAccount
     ? await supa.auth.signUp({ email, password })
     : await supa.auth.signInWithPassword({ email, password });
@@ -98,9 +118,36 @@ export function apiKeyProblem(key: string): string | null {
   return null;
 }
 
+/** Signs out THIS device only. (Supabase's default would also sign out your phone and every other device.) */
 export async function cloudSignOut(): Promise<void> {
+  await stopLiveUpdates();
   const supa = await getSupabase();
-  await supa?.auth.signOut();
+  await supa?.auth.signOut({ scope: 'local' });
+}
+
+/* ───────────── live updates ───────────── */
+
+/**
+ * Listens for changes other devices make, and pulls them within a second or so. Needs the
+ * `records` table in Supabase's realtime publication (done by 0001_sync.sql). If the live
+ * connection drops, the regular catch-up sync still runs, and reconnecting triggers one too.
+ */
+export async function startLiveUpdates(): Promise<void> {
+  if (live || !getPrefs().syncEnabled) return;
+  const supa = await getSupabase();
+  if (!supa || !(await cloudUser()) || live) return;
+  live = supa
+    .channel('records-live')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'records' }, () => scheduleSync(250))
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') void syncNow(); // catch up on anything missed while disconnected
+    });
+}
+
+export async function stopLiveUpdates(): Promise<void> {
+  const ch = live;
+  live = null;
+  if (ch && client) await client.removeChannel(ch);
 }
 
 const rowId = (table: SyncTable, id: string) => `${table}/${id}`;
@@ -139,7 +186,11 @@ async function push(supa: SupabaseClient): Promise<number> {
   return pushed;
 }
 
-async function pull(supa: SupabaseClient): Promise<number> {
+/**
+ * @param joining first sync on this device: the cloud's business settings replace this device's
+ *   (a new device only has defaults, and the settings also hold the vault's key material).
+ */
+async function pull(supa: SupabaseClient, joining = false): Promise<number> {
   let cursor = await getMeta<number>('sync.cursor', 0);
   let pulled = 0;
   for (;;) {
@@ -156,7 +207,7 @@ async function pull(supa: SupabaseClient): Promise<number> {
       const id = r.id.slice(r.kind.length + 1);
       const local = (await db.table(r.kind).get(id)) as { updatedAt?: string } | undefined;
       const remoteUpdated = String((r.data as { updatedAt?: string }).updatedAt ?? '');
-      if (!local || (local.updatedAt ?? '') < remoteUpdated) {
+      if (!local || (local.updatedAt ?? '') < remoteUpdated || (joining && r.kind === 'settings')) {
         await db.table(r.kind).put(r.data);
         if (r.kind === 'media') await enqueue('media.download', { mediaId: id }, id);
       }
@@ -180,7 +231,25 @@ export async function queueFullUpload(): Promise<void> {
   for (const m of media) if (!m.remotePath) await enqueue('media.upload', { mediaId: m.id }, m.id);
 }
 
-export async function syncNow(): Promise<void> {
+/**
+ * Syncs now. If a sync is already running, one more is queued after it (several requests share
+ * it), so every caller's changes are included by the time its promise resolves.
+ */
+export function syncNow(): Promise<void> {
+  if (!running) {
+    running = runSync().finally(() => {
+      running = null;
+    });
+    return running;
+  }
+  queued ??= running.then(() => {
+    queued = null;
+    return syncNow();
+  });
+  return queued;
+}
+
+async function runSync(): Promise<void> {
   const prefs = getPrefs();
   if (!prefs.syncEnabled) {
     emit('sync.status', { state: 'disabled' });
@@ -190,28 +259,49 @@ export async function syncNow(): Promise<void> {
     emit('sync.status', { state: 'offline' });
     return;
   }
-  if (syncing) return;
-  syncing = true;
   emit('sync.status', { state: 'syncing' });
   try {
     const supa = await getSupabase();
     if (!supa) throw new Error('Cloud sync is not configured');
     const user = await cloudUser();
     if (!user) throw new Error('Sign in to cloud sync in Settings');
+    // The change counter is per cloud project: start over if this device is pointed at another one.
+    const project = cloudConfig()?.url ?? '';
+    const knownProject = await getMeta<string | null>('sync.project', null);
+    if (knownProject === null && (await getMeta<string | null>('sync.lastAt', null))) {
+      // this device synced before projects were tracked: it has already joined this one
+      await setMeta('sync.project', project);
+      await setMeta('sync.joined', true);
+    } else if (knownProject !== project) {
+      await setMeta('sync.cursor', 0);
+      await setMeta('sync.joined', false);
+      await setMeta('sync.project', project);
+    }
+    // A device joining for the first time downloads before it uploads, so it can't replace
+    // newer work from your other devices with its own blank defaults.
+    if (!(await getMeta<boolean>('sync.joined', false))) {
+      await pull(supa, true);
+      await setMeta('sync.joined', true);
+    }
     await push(supa);
     await pull(supa);
     const at = nowISO();
     await setMeta('sync.lastAt', at);
     emit('sync.status', { state: 'idle', at });
+    lastError = null;
+    void startLiveUpdates();
   } catch (e) {
-    emit('sync.status', { state: 'error', message: e instanceof Error ? e.message : String(e) });
-  } finally {
-    syncing = false;
+    lastError = e instanceof Error ? e.message : String(e);
+    emit('sync.status', { state: 'error', message: lastError });
   }
 }
 
-/** Debounced sync after local edits. */
-export function scheduleSync(delayMs = 4000): void {
+let lastError: string | null = null;
+/** Why the most recent sync failed, or null if it worked. */
+export const lastSyncError = (): string | null => lastError;
+
+/** Sync shortly after local edits (a short wait batches several quick taps into one upload). */
+export function scheduleSync(delayMs = 800): void {
   if (!getPrefs().syncEnabled) return;
   window.clearTimeout(timer);
   timer = window.setTimeout(() => void syncNow(), delayMs);

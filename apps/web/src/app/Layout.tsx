@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { IconCalendar, IconHome, IconMore, IconPlus, IconReceipt, IconUsers } from '../components/icons';
 import { Toasts } from '../components/ui';
+import { toast } from '../lib/events';
+import { isSharedDevice, signOutAndErase, SHARED_IDLE_MINUTES } from '../sync/device';
 
 const NAV = [
   { to: '/', label: 'Today', icon: <IconHome />, end: true },
@@ -37,6 +39,14 @@ export function Layout() {
         ))}
       </nav>
       <div className="content-col">
+        {isSharedDevice() ? (
+          <div className="shared-banner no-print">
+            <span>Shared computer: signs out when the browser closes or after {SHARED_IDLE_MINUTES} min idle</span>
+            <button className="btn sm ghost" onClick={() => void signOutAndErase().catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), 'error'))}>
+              Sign out now
+            </button>
+          </div>
+        ) : null}
         <Outlet />
       </div>
       {open ? (

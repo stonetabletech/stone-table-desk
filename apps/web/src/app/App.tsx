@@ -4,6 +4,7 @@
  */
 import { createHashRouter, RouterProvider, useRouteError } from 'react-router-dom';
 import { Layout } from './Layout';
+import { SignInGate } from '../features/account/SignInGate';
 import { Page } from './Page';
 import { Empty } from '../components/ui';
 import { Dashboard } from '../features/home/Dashboard';
@@ -79,5 +80,9 @@ const router = createHashRouter([
 ]);
 
 export function App() {
-  return <RouterProvider router={router} />;
+  return (
+    <SignInGate>
+      <RouterProvider router={router} />
+    </SignInGate>
+  );
 }

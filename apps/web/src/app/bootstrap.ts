@@ -10,6 +10,7 @@ import { getPrefs, getSettings } from '../data/settings';
 import { on, toast } from '../lib/events';
 import { loadGis } from '../integrations/google/auth';
 import { lockVault } from '../services/vault';
+import { watchSharedDevice } from '../sync/device';
 
 export function applyTheme(theme = getPrefs().theme): void {
   if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
@@ -45,7 +46,9 @@ export async function bootstrap(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') kick();
   });
-  window.setInterval(kick, 5 * 60_000);
+  // Live updates push changes instantly; this catch-up is the safety net if that connection drops.
+  window.setInterval(() => document.visibilityState === 'visible' && kick(), 30_000);
+  watchSharedDevice();
   on('entity.saved', () => scheduleSync());
   window.setTimeout(kick, 1500);
 

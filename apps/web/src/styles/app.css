@@ -406,3 +406,9 @@ details.settings-group > summary::-webkit-details-marker { display: none; }
 details.settings-group > summary::after { content: '›'; margin-left: auto; color: var(--muted); transition: transform 0.15s; }
 details.settings-group[open] > summary::after { transform: rotate(90deg); }
 .label { font-size: 0.78rem; font-weight: 700; color: var(--text-2); margin-top: 4px; }
+
+/* ── sign-in page & shared-computer banner ── */
+.gate { min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--bg); }
+.gate-card { width: 100%; max-width: 400px; }
+.linklike { background: none; border: 0; padding: 4px 0; cursor: pointer; text-decoration: underline; text-align: left; font: inherit; }
+.shared-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 0.8rem; }

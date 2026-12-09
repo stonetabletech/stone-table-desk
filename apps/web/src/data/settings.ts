@@ -77,6 +77,8 @@ export interface LocalPrefs {
   aiSearch: boolean;
   theme: 'auto' | 'light' | 'dark';
   myLocationForEta: boolean;
+  /** Chose "use without signing in" on the sign-in page. */
+  localOnly: boolean;
 }
 
 const PREFS_KEY = 'stt.prefs';
@@ -88,6 +90,7 @@ const defaultPrefs: LocalPrefs = {
   aiSearch: false,
   theme: 'auto',
   myLocationForEta: false,
+  localOnly: false,
 };
 
 export function getPrefs(): LocalPrefs {

@@ -7,6 +7,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# the website's public cloud settings (Supabase URL + publishable key) are meant to be committed
+!apps/web/.env.production
 # generated at build time
 apps/web/public/icons/*.png
 # Android/Capacitor build outputs

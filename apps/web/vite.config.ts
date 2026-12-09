@@ -1,9 +1,23 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // BASE_PATH lets the same build run at the root of a domain or under /repo-name/ on GitHub Pages.
 const base = process.env.BASE_PATH ?? '/';
+
+// Never let a SECRET Supabase key be published inside the website (only the publishable one belongs there).
+for (const mode of ['production', 'development']) {
+  const key = (loadEnv(mode, __dirname, 'VITE_').VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim();
+  let role = '';
+  try {
+    if (key.startsWith('eyJ')) role = (JSON.parse(Buffer.from(key.split('.')[1] ?? '', 'base64url').toString()) as { role?: string }).role ?? '';
+  } catch {
+    /* not a readable token */
+  }
+  if (key.startsWith('sb_secret_') || role === 'service_role') {
+    throw new Error('VITE_SUPABASE_PUBLISHABLE_KEY holds a SECRET key. Use the publishable (sb_publishable_…) key instead; the secret one must never be in the website.');
+  }
+}
 
 export default defineConfig({
   base,

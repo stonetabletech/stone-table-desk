@@ -8,7 +8,8 @@ import { db, getMeta } from '../../data/db';
 import { connectGoogle, disconnectGoogle, hasValidToken, isGoogleConfigured } from '../../integrations/google/auth';
 import { listCalendars, refreshExternalEvents, type GCalendar } from '../../integrations/google/calendar';
 import { importContacts, listConnections, listContactGroups, personDisplayName, personInGroup, pullLinkedContacts, type GGroup, type GPerson } from '../../integrations/google/contacts';
-import { apiKeyProblem, cloudSignIn, cloudSignOut, cloudUser, normaliseSupabaseUrl, queueFullUpload, syncNow } from '../../sync/cloud';
+import { apiKeyProblem, cloudConfig, cloudSignIn, cloudUser, hasBuiltInCloud, normaliseSupabaseUrl, queueFullUpload, syncNow } from '../../sync/cloud';
+import { isSharedDevice, signOutAndErase } from '../../sync/device';
 import { retryAllTasks } from '../../sync/tasks';
 import { on, toast } from '../../lib/events';
 import { useSyncStatus } from '../../app/Page';
@@ -258,7 +259,8 @@ export function CloudSettings() {
   const pending = useLiveQuery(() => db.outbox.count(), []);
   const tasks = useLiveQuery(() => db.tasks.count(), []);
   const lastAt = useLiveQuery(() => getMeta<string | null>('sync.lastAt', null), [status.state]);
-  const configured = !!prefs.supabaseUrl && !!prefs.supabaseAnonKey;
+  const cfg = cloudConfig();
+  const configured = !!cfg;
 
   useEffect(() => {
     if (!configured) {
@@ -268,7 +270,7 @@ export function CloudSettings() {
     void cloudUser()
       .then(setUser)
       .catch(() => setUser(null));
-  }, [configured, prefs.supabaseUrl, prefs.supabaseAnonKey]);
+  }, [configured, cfg?.url, cfg?.key]);
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -281,13 +283,8 @@ export function CloudSettings() {
     }
   };
 
-  return (
-    <div className="stack">
-      <div className="small">
-        Everything is saved on this phone first and works with no signal. Cloud sync backs it up and keeps your other devices (and, later, staff) up to date — it
-        catches up automatically whenever you're back online. Uses a free Supabase project; setup is in <b>docs/SETUP.md</b>. Passwords in the vault are encrypted
-        before they leave the phone.
-      </div>
+  const projectFields = (
+    <>
       <SText
         label="Supabase project URL"
         value={prefs.supabaseUrl}
@@ -319,6 +316,23 @@ export function CloudSettings() {
           setPrefs({ supabaseAnonKey: v.trim() });
         }}
       />
+    </>
+  );
+
+  return (
+    <div className="stack">
+      <div className="small">
+        Everything is saved on this device first and works with no signal. Cloud sync backs it up and keeps your phone and any browser you sign in on up to date
+        within a second or two, catching up automatically whenever you're back online. Passwords in the vault are encrypted before they leave the device.
+      </div>
+      {hasBuiltInCloud ? (
+        <details className="small">
+          <summary>Advanced: use a different Supabase project on this device</summary>
+          <div className="stack mt">{projectFields}</div>
+        </details>
+      ) : (
+        projectFields
+      )}
 
       {configured ? (
         user === undefined ? (
@@ -329,15 +343,19 @@ export function CloudSettings() {
             <Button
               size="sm"
               variant="ghost"
+              busy={busy === 'out'}
               onClick={() =>
                 run('out', async () => {
-                  await cloudSignOut();
-                  setPrefs({ syncEnabled: false });
-                  setUser(null);
+                  if (
+                    !isSharedDevice() &&
+                    !confirm('Sign out of this device and remove its copy of your data? Everything stays safe in the cloud, and your other devices stay signed in.')
+                  )
+                    return;
+                  await signOutAndErase();
                 })
               }
             >
-              Sign out
+              Sign out of this device
             </Button>
           </div>
         ) : (

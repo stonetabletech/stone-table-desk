@@ -123,9 +123,14 @@ This gives you a free "OAuth client ID". It lets the app, and only the app, ask 
    - **Publishable key**: **Project Settings → API Keys** (starts with `sb_publishable_`; older projects show an **anon public** key starting `eyJ` instead). **Never** copy the *secret* / *service_role* key; the app refuses it.
 5. In the app on your phone: **More → Settings → Cloud sync & backup** → paste the URL and key → enter your email and a strong new password → **Create account** → tick **Sync this device**.
 6. Back in Supabase, lock the door behind you: **Authentication → Sign In / Providers** → switch **Allow new users to sign up** off → **Save**. (Your account keeps working; nobody else can create one.)
-7. On any other device, do step 5 with **Sign in** instead of Create account.
+7. **Make the website open with a sign-in page on any computer**: put the Project URL and publishable key in [`apps/web/.env.production`](../apps/web/.env.production) (both are designed to be public; your data is protected by your password and the database's security rules) and publish. From then on, any browser (your laptop, your PC, someone else's computer) just shows **email + password**.
+   - On **your own** computer, tick **This is my own computer: keep me signed in**.
+   - On **someone else's** computer, leave it unticked: closing the browser, or 30 minutes without use, signs you out and erases everything from that browser. A private / incognito window is safer still.
+   - **Sign out of this device** (Settings → Cloud sync & backup) only signs out that one device; your phone stays signed in. It won't erase a device that still has changes waiting to upload.
 
-The app syncs whenever it opens, every few minutes, after changes, and the moment you're back online. To check it worked: Supabase → **Table Editor → records** shows a row for each client, job, invoice and so on.
+Changes appear on your other open devices within a second or two (live updates), and every device also catches up whenever it opens, every 30 seconds while open, after changes, and the moment it's back online. A device signing in for the first time downloads before it uploads, and takes the business settings from the cloud, so it can never replace your phone's work with blank defaults. To check it worked: Supabase → **Table Editor → records** shows a row for each client, job, invoice and so on.
+
+> **Already ran the SQL script before live updates existed?** Run it once more (SQL Editor → paste → Run). It's safe to re-run and switches on live updates for the `records` table.
 
 > The free plan pauses a project after about a week with no activity. Normal daily use keeps it awake; if it ever pauses, open the project in Supabase and click **Restore**. Nothing is lost, and the phone keeps working offline in the meantime.
 

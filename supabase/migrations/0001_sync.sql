@@ -114,6 +114,18 @@ revoke all on function public.current_org() from public, anon;
 grant execute on function public.push_records(jsonb) to authenticated;
 grant execute on function public.current_org() to authenticated;
 
+-- ───────────── live updates ─────────────
+-- Lets open devices hear about changes instantly (Supabase Realtime). Row Level Security still
+-- applies: a device only hears about its own organisation's records.
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables
+                     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'records') then
+    alter publication supabase_realtime add table public.records;
+  end if;
+end $$;
+
 -- ───────────── photo storage ─────────────
 insert into storage.buckets (id, name, public)
 values ('media', 'media', false)
