@@ -1,0 +1,21 @@
+{
+  "name": "stone-table-desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stone Table Tech Solutions — field service, client & invoicing app (offline-first PWA, Android-ready)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @stt/web",
+    "build": "npm run build -w @stt/web",
+    "preview": "npm run preview -w @stt/web",
+    "test": "npm run test -w @stt/core",
+    "typecheck": "npm run typecheck -w @stt/core && npm run typecheck -w @stt/web",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

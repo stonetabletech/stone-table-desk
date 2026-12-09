@@ -1,0 +1,11 @@
+{
+  "appId": "za.co.stonetable.desk",
+  "appName": "Stone Table Desk",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

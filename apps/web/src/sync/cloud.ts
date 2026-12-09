@@ -1,0 +1,207 @@
+/**
+ * Cloud sync with Supabase (Postgres + Auth + Storage).
+ *
+ * Protocol (works with any backend that can do the same two calls):
+ *   push: send every changed record (from the outbox) to `push_records`, which keeps the newest
+ *         version per record (last-writer-wins on the record's updatedAt).
+ *   pull: fetch records with `server_seq` greater than our cursor and merge them locally if newer.
+ *
+ * Vault entries are already encrypted on the device, so the server only stores ciphertext.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { nowISO } from '@stt/core';
+import { db, getMeta, setMeta, SYNC_TABLES, type SyncTable } from '../data/db';
+import { mediaRepo } from '../data/repos';
+import { getPrefs } from '../data/settings';
+import { emit } from '../lib/events';
+import { registerTask, enqueue } from './tasks';
+
+let client: SupabaseClient | null = null;
+let clientKey = '';
+let syncing = false;
+let timer: number | undefined;
+
+export async function getSupabase(): Promise<SupabaseClient | null> {
+  const p = getPrefs();
+  if (!p.supabaseUrl || !p.supabaseAnonKey) return null;
+  const key = `${p.supabaseUrl}|${p.supabaseAnonKey}`;
+  if (!client || key !== clientKey) {
+    const { createClient } = await import('@supabase/supabase-js');
+    client = createClient(p.supabaseUrl, p.supabaseAnonKey, {
+      auth: { persistSession: true, autoRefreshToken: true, storageKey: 'stt.supabase.auth' },
+    });
+    clientKey = key;
+  }
+  return client;
+}
+
+export async function cloudUser(): Promise<{ id: string; email?: string } | null> {
+  const supa = await getSupabase();
+  if (!supa) return null;
+  const { data } = await supa.auth.getSession();
+  const u = data.session?.user;
+  return u ? { id: u.id, email: u.email ?? undefined } : null;
+}
+
+export async function cloudSignIn(email: string, password: string, createAccount = false): Promise<void> {
+  const supa = await getSupabase();
+  if (!supa) throw new Error('Enter your Supabase project URL and anon key first.');
+  const res = createAccount
+    ? await supa.auth.signUp({ email, password })
+    : await supa.auth.signInWithPassword({ email, password });
+  if (res.error) throw res.error;
+}
+
+export async function cloudSignOut(): Promise<void> {
+  const supa = await getSupabase();
+  await supa?.auth.signOut();
+}
+
+const rowId = (table: SyncTable, id: string) => `${table}/${id}`;
+
+async function readLocal(table: SyncTable, id: string): Promise<{ data: unknown; updatedAt: string; deleted: boolean } | null> {
+  const row = (await db.table(table).get(id)) as { updatedAt?: string; deletedAt?: string | null } | undefined;
+  if (!row) return null;
+  return { data: row, updatedAt: row.updatedAt ?? nowISO(), deleted: !!row.deletedAt };
+}
+
+async function push(supa: SupabaseClient): Promise<number> {
+  let pushed = 0;
+  for (;;) {
+    const batch = await db.outbox.orderBy('at').limit(200).toArray();
+    if (!batch.length) break;
+    const rows = [];
+    for (const item of batch) {
+      const local = await readLocal(item.table, item.id);
+      if (!local) continue;
+      rows.push({ id: rowId(item.table, item.id), kind: item.table, data: local.data, updated_at: local.updatedAt, deleted: local.deleted });
+    }
+    if (rows.length) {
+      const { error } = await supa.rpc('push_records', { rows });
+      if (error) throw error;
+    }
+    // only clear outbox entries that weren't changed again while we were pushing
+    await db.transaction('rw', db.outbox, async () => {
+      for (const item of batch) {
+        const current = await db.outbox.get(item.key);
+        if (current && current.at === item.at) await db.outbox.delete(item.key);
+      }
+    });
+    pushed += rows.length;
+    if (batch.length < 200) break;
+  }
+  return pushed;
+}
+
+async function pull(supa: SupabaseClient): Promise<number> {
+  let cursor = await getMeta<number>('sync.cursor', 0);
+  let pulled = 0;
+  for (;;) {
+    const { data, error } = await supa
+      .from('records')
+      .select('id, kind, data, client_updated_at, deleted, server_seq')
+      .gt('server_seq', cursor)
+      .order('server_seq', { ascending: true })
+      .limit(500);
+    if (error) throw error;
+    const rows = (data ?? []) as { id: string; kind: SyncTable; data: Record<string, unknown>; server_seq: number }[];
+    for (const r of rows) {
+      if (!(SYNC_TABLES as readonly string[]).includes(r.kind)) continue;
+      const id = r.id.slice(r.kind.length + 1);
+      const local = (await db.table(r.kind).get(id)) as { updatedAt?: string } | undefined;
+      const remoteUpdated = String((r.data as { updatedAt?: string }).updatedAt ?? '');
+      if (!local || (local.updatedAt ?? '') < remoteUpdated) {
+        await db.table(r.kind).put(r.data);
+        if (r.kind === 'media') await enqueue('media.download', { mediaId: id }, id);
+      }
+      cursor = Math.max(cursor, Number(r.server_seq));
+      pulled++;
+    }
+    await setMeta('sync.cursor', cursor);
+    if (rows.length < 500) break;
+  }
+  return pulled;
+}
+
+/** First time sync is enabled: queue every existing record so the cloud gets a full copy. */
+export async function queueFullUpload(): Promise<void> {
+  const ts = nowISO();
+  for (const table of SYNC_TABLES) {
+    const keys = table === 'settings' ? await db.settings.toCollection().primaryKeys() : await db.table(table).toCollection().primaryKeys();
+    await db.outbox.bulkPut(keys.map((k) => ({ key: `${table}:${String(k)}`, table, id: String(k), at: ts })));
+  }
+  const media = await db.media.toArray();
+  for (const m of media) if (!m.remotePath) await enqueue('media.upload', { mediaId: m.id }, m.id);
+}
+
+export async function syncNow(): Promise<void> {
+  const prefs = getPrefs();
+  if (!prefs.syncEnabled) {
+    emit('sync.status', { state: 'disabled' });
+    return;
+  }
+  if (!navigator.onLine) {
+    emit('sync.status', { state: 'offline' });
+    return;
+  }
+  if (syncing) return;
+  syncing = true;
+  emit('sync.status', { state: 'syncing' });
+  try {
+    const supa = await getSupabase();
+    if (!supa) throw new Error('Cloud sync is not configured');
+    const user = await cloudUser();
+    if (!user) throw new Error('Sign in to cloud sync in Settings');
+    await push(supa);
+    await pull(supa);
+    const at = nowISO();
+    await setMeta('sync.lastAt', at);
+    emit('sync.status', { state: 'idle', at });
+  } catch (e) {
+    emit('sync.status', { state: 'error', message: e instanceof Error ? e.message : String(e) });
+  } finally {
+    syncing = false;
+  }
+}
+
+/** Debounced sync after local edits. */
+export function scheduleSync(delayMs = 4000): void {
+  if (!getPrefs().syncEnabled) return;
+  window.clearTimeout(timer);
+  timer = window.setTimeout(() => void syncNow(), delayMs);
+}
+
+/* ───────────── photos ───────────── */
+
+registerTask('media.upload', async (payload) => {
+  if (!getPrefs().syncEnabled) return 'retry';
+  const supa = await getSupabase();
+  const user = await cloudUser();
+  if (!supa || !user) return 'retry';
+  const mediaId = String(payload.mediaId);
+  const [item, blob] = await Promise.all([db.media.get(mediaId), db.blobs.get(mediaId)]);
+  if (!item || !blob) return 'drop';
+  const path = `${user.id}/${mediaId}`;
+  const up1 = await supa.storage.from('media').upload(`${path}.jpg`, blob.full, { upsert: true, contentType: item.mime });
+  if (up1.error) throw up1.error;
+  const up2 = await supa.storage.from('media').upload(`${path}.thumb.jpg`, blob.thumb, { upsert: true, contentType: 'image/jpeg' });
+  if (up2.error) throw up2.error;
+  await mediaRepo.patch(mediaId, { remotePath: path });
+  return 'done';
+});
+
+registerTask('media.download', async (payload) => {
+  const mediaId = String(payload.mediaId);
+  if (await db.blobs.get(mediaId)) return 'done';
+  const item = await db.media.get(mediaId);
+  if (!item?.remotePath) return item ? 'retry' : 'drop';
+  const supa = await getSupabase();
+  if (!supa || !(await cloudUser())) return 'retry';
+  const [full, thumb] = await Promise.all([
+    supa.storage.from('media').download(`${item.remotePath}.jpg`),
+    supa.storage.from('media').download(`${item.remotePath}.thumb.jpg`),
+  ]);
+  if (full.error || !full.data) throw full.error ?? new Error('download failed');
+  await db.blobs.put({ id: mediaId, full: full.data, thumb: thumb.data ?? full.data });
+  return 'done';
+});

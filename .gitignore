@@ -1,0 +1,19 @@
+node_modules/
+dist/
+dev-dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+# generated at build time
+apps/web/public/icons/*.png
+# Android/Capacitor build outputs
+apps/web/android/app/build/
+apps/web/android/.gradle/
+*.keystore
+*.jks
+
+# local Claude Code tooling
+.claude/
