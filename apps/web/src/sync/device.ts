@@ -62,6 +62,13 @@ export async function signOutAndErase({ force = false } = {}): Promise<void> {
         `${lastSyncError() ? ` (${lastSyncError()})` : ''}. Connect to the internet, let it sync, then sign out.`,
     );
   }
+  // Cancel this browser's Google access too (it only lasts an hour, but don't leave it behind).
+  try {
+    const google = JSON.parse(localStorage.getItem('stt.google.token') ?? 'null') as { token?: string } | null;
+    if (google?.token) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', mode: 'no-cors', body: new URLSearchParams({ token: google.token }) });
+  } catch {
+    /* offline: the token expires within the hour anyway */
+  }
   try {
     await cloudSignOut();
   } catch {

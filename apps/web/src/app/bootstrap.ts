@@ -11,6 +11,7 @@ import { on, toast } from '../lib/events';
 import { loadGis } from '../integrations/google/auth';
 import { lockVault } from '../services/vault';
 import { watchSharedDevice } from '../sync/device';
+import { googleCatchUp } from '../integrations/google/catchup';
 
 export function applyTheme(theme = getPrefs().theme): void {
   if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
@@ -38,6 +39,7 @@ export async function bootstrap(): Promise<void> {
   const kick = () => {
     void runTasks();
     void syncNow();
+    void googleCatchUp(); // finish Google work that devices without Google couldn't do
   };
   window.addEventListener('online', () => {
     toast('Back online — syncing', 'info');

@@ -8,7 +8,7 @@ import { appointmentsRepo, clientsRepo } from '../../data/repos';
 import { getSettings } from '../../data/settings';
 import { setMeta } from '../../data/db';
 import { registerTask } from '../../sync/tasks';
-import { googleFetch, GoogleAuthError, hasValidToken } from './auth';
+import { googleFetch, GoogleAuthError, hasValidToken, isGoogleConfigured } from './auth';
 import { navTargetFor, wazeUrl } from '../../lib/links';
 
 const API = 'https://www.googleapis.com/calendar/v3';
@@ -139,7 +139,16 @@ async function eventBody(appt: Appointment) {
   };
 }
 
+/**
+ * The Google event id is derived from the booking's id, so two devices adding the same booking
+ * can't create two events: Google refuses the second (409) and it becomes an update instead.
+ */
+export function eventIdFor(appointmentId: string): string {
+  return 'stt' + Array.from(new TextEncoder().encode(appointmentId), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 registerTask('gcal.upsert', async (payload) => {
+  if (!isGoogleConfigured()) return 'drop'; // a connected device (your phone) catches up instead
   if (!hasValidToken()) return 'retry';
   const appt = await appointmentsRepo.get(String(payload.appointmentId));
   if (!appt) return 'drop';
@@ -148,15 +157,20 @@ registerTask('gcal.upsert', async (payload) => {
   const calendarId = appt.google?.calendarId || s.google.businessCalendarId || 'primary';
   const body = await eventBody(appt);
   try {
-    const ev = appt.google?.eventId
-      ? await googleFetch<GEvent>(`${API}/calendars/${encodeURIComponent(calendarId)}/events/${appt.google.eventId}`, {
-          method: 'PATCH',
-          body: JSON.stringify(body),
-        })
-      : await googleFetch<GEvent>(`${API}/calendars/${encodeURIComponent(calendarId)}/events`, {
-          method: 'POST',
-          body: JSON.stringify(body),
-        });
+    const events = `${API}/calendars/${encodeURIComponent(calendarId)}/events`;
+    const update = (eventId: string) =>
+      googleFetch<GEvent>(`${events}/${eventId}`, { method: 'PATCH', body: JSON.stringify({ ...body, status: 'confirmed' }) });
+    let ev: GEvent;
+    if (appt.google?.eventId) ev = await update(appt.google.eventId);
+    else {
+      const id = eventIdFor(appt.id);
+      try {
+        ev = await googleFetch<GEvent>(events, { method: 'POST', body: JSON.stringify({ ...body, id }) });
+      } catch (e) {
+        if (!(e instanceof Error && e.message.startsWith('Google API 409'))) throw e;
+        ev = await update(id); // another device already added it
+      }
+    }
     await appointmentsRepo.patch(appt.id, {
       google: { calendarId, eventId: ev.id, syncedAt: new Date().toISOString() },
     });
@@ -168,15 +182,18 @@ registerTask('gcal.upsert', async (payload) => {
 });
 
 registerTask('gcal.delete', async (payload) => {
+  if (!isGoogleConfigured()) return 'drop'; // a connected device catches up instead
   if (!hasValidToken()) return 'retry';
+  const appt = payload.appointmentId ? await db.appointments.get(String(payload.appointmentId)) : undefined;
+  if (appt && !appt.google?.eventId) return 'done'; // another device already removed it
   try {
     await googleFetch(`${API}/calendars/${encodeURIComponent(String(payload.calendarId))}/events/${String(payload.eventId)}`, {
       method: 'DELETE',
     });
   } catch (e) {
     if (e instanceof GoogleAuthError) return 'retry';
-    if (e instanceof Error && /\b(404|410)\b/.test(e.message)) return 'done';
-    throw e;
+    if (!(e instanceof Error && /\b(404|410)\b/.test(e.message))) throw e;
   }
+  if (appt) await appointmentsRepo.patch(appt.id, { google: null }); // tells your other devices it's gone
   return 'done';
 });

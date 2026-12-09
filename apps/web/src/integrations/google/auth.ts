@@ -97,6 +97,19 @@ export function connectGoogle(): Promise<string> {
             reject(new Error(r.error_description || r.error || 'Google sign-in failed'));
             return;
           }
+          // Google's permission screen has a tick box per permission; both are needed.
+          const granted = (r.scope ?? '').split(' ');
+          const missing = [
+            ['https://www.googleapis.com/auth/calendar', 'Calendar'],
+            ['https://www.googleapis.com/auth/contacts', 'Contacts'],
+          ]
+            .filter(([scope]) => !granted.includes(scope!))
+            .map(([, name]) => name);
+          if (missing.length) {
+            window.google?.accounts.oauth2.revoke(r.access_token);
+            reject(new Error(`Google didn’t give access to ${missing.join(' and ')}. Tap Connect Google again and tick every box on Google’s permission screen.`));
+            return;
+          }
           localStorage.setItem(TOKEN_KEY, JSON.stringify({ token: r.access_token, expiresAt: Date.now() + r.expires_in * 1000 }));
           localStorage.setItem(CONNECTED_KEY, '1');
           emit('google.status', { connected: true });

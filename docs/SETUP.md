@@ -89,25 +89,31 @@ Then fill in **Settings → Business details, Banking details, Rates & charging 
 
 This gives you a free "OAuth client ID". It lets the app, and only the app, ask your Google account for permission.
 
-1. Go to **console.cloud.google.com** and sign in with the Google account that holds your calendar and contacts.
-2. Top bar → project picker → **New project** → name it `Stone Table Desk` → **Create**, then select it.
-3. **APIs & Services → Library**: search for and **Enable** both **Google Calendar API** and **People API**.
-4. **APIs & Services → OAuth consent screen** (also called "Google Auth Platform"):
-   - User type **External** → fill in the app name (`Stone Table Desk`), your email for support and developer contact → Save.
-   - **Audience / Test users** → **Add users** → add your own Gmail address. Leave the app in **Testing**; you don't need Google's verification for your own use.
-5. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
-   - Application type: **Web application**
-   - **Authorised JavaScript origins**: add both
-     - `http://localhost:5173`
-     - `https://YOUR-USERNAME.github.io`
-   - Click **Create** and copy the **Client ID** (it ends in `.apps.googleusercontent.com`).
-6. In the app: **Settings → Google Calendar & Contacts** → paste the Client ID → **Connect Google** → allow access.
-7. Then:
+1. Go to **console.cloud.google.com** and sign in with the Google account that holds your calendar and contacts. Accept the terms if asked.
+2. Top bar → project picker → **New project** → name it `Stone Table Desk` → **Create**, then make sure it's selected in the top bar.
+3. **APIs & Services → Library**: search for **Google Calendar API** → **Enable**. Go back, search for **People API** → **Enable**.
+4. **Google Auth Platform** (search for it in the top search bar) → **Get started**:
+   - **App information**: app name `Stone Table Desk`, user support email: yours → **Next**.
+   - **Audience**: **External** → **Next**.
+   - **Contact information**: your email → **Next** → tick the agreement → **Continue** → **Create**.
+5. Still in Google Auth Platform → **Audience** → under **Test users** → **Add users** → your own Gmail address → **Save**. Leave the app in **Testing**: that needs no verification by Google, and only the test users you list can ever use it.
+6. **Clients** → **Create client**:
+   - **Application type**: **Web application**, name `Stone Table Desk website`.
+   - **Authorised JavaScript origins** → **Add URI** → `https://stonetabletech.github.io` (exactly this: no slash or path at the end). No redirect URIs are needed.
+   - **Create**, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`). No client secret is needed; ignore it.
+7. In the app: **More → Settings → Google Calendar & Contacts** → paste the Client ID (you only do this once; your other devices get it through cloud sync) → **Connect Google**.
+   - Google warns **"Google hasn't verified this app"**: that's expected for your own Testing app → **Continue**.
+   - On the permissions screen, **tick every box** (Calendar and Contacts) → **Continue**. The app tells you if one was missed.
+8. Then:
    - **Load my calendars**: choose where bookings go, and tick your personal and family calendars so they count as busy time.
    - **Load contact labels**: pick (or first create in Google Contacts) a label such as `Clients`.
    - **Import contacts…**: bring your existing clients in.
 
-> Google's sign-in lasts about an hour at a time. When it expires the app asks you to tap **Reconnect**. Anything booked in the meantime is queued and sent automatically.
+**Which devices to connect:** your **phone**, always. Bookings, changes and cancellations made on any computer reach Google Calendar through any connected device (after about a minute), and events can't be duplicated. Connect your **own computer** too if you want to see your personal calendar there. On **someone else's** computer, don't: Google stays signed in in that browser after you sign out of Stone Table Desk.
+
+> Google's sign-in lasts about an hour at a time. When it expires the app asks you to tap **Reconnect** (usually no password needed). Anything booked in the meantime is queued and sent automatically.
+>
+> For development on your own PC, also add `http://localhost:5173` as an authorised JavaScript origin.
 
 ## 6. Cloud sync (backup + use on more than one device)
 

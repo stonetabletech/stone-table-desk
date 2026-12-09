@@ -11,7 +11,7 @@ import { db } from '../../data/db';
 import { clientsRepo } from '../../data/repos';
 import { getSettings } from '../../data/settings';
 import { registerTask } from '../../sync/tasks';
-import { googleFetch, GoogleAuthError, hasValidToken } from './auth';
+import { googleFetch, GoogleAuthError, hasValidToken, isGoogleConfigured } from './auth';
 import { blankClient, saveClient, type ClientDraft } from '../../services/clients';
 
 const API = 'https://people.googleapis.com/v1';
@@ -183,6 +183,7 @@ export async function pullLinkedContacts(): Promise<number> {
 }
 
 registerTask('gcontacts.push', async (payload) => {
+  if (!isGoogleConfigured()) return 'drop'; // a connected device catches up instead
   if (!hasValidToken()) return 'retry';
   const c = await clientsRepo.get(String(payload.clientId));
   if (!c) return 'drop';

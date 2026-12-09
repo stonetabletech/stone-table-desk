@@ -213,7 +213,7 @@ function RateSettings({ s }: { s: AppSettings }) {
       <div className="label">Off-site (remote / from home)</div>
       <TierFields name="Off-site" tier={c.offsite} onChange={(t) => up((x) => void (x.rateCard.offsite = t))} />
       <Field label="Rounding off-site time" hint="“Per invoice” adds all off-site sessions together first, then rounds once — fairer for many short sessions.">
-        <Select value={c.offsiteRounding} onChange={(e) => up((x) => void (x.rateCard.offsiteRounding = e.target.value as AppSettings['rateCard']['offsiteRounding']))}>
+        <Select value={c.offsiteRounding} onChange={({ target: { value } }) => up((x) => void (x.rateCard.offsiteRounding = value as AppSettings['rateCard']['offsiteRounding']))}>
           <option value="per_invoice">Per invoice (total, rounded once)</option>
           <option value="per_session">Per session</option>
         </Select>
@@ -232,7 +232,7 @@ function RateSettings({ s }: { s: AppSettings }) {
             </Field>
           </div>
           <Field label="A visit that runs past closing time…">
-            <Select value={c.afterHours.mode} onChange={(e) => up((x) => void (x.rateCard.afterHours.mode = e.target.value as 'by_start' | 'split'))}>
+            <Select value={c.afterHours.mode} onChange={({ target: { value } }) => up((x) => void (x.rateCard.afterHours.mode = value as 'by_start' | 'split'))}>
               <option value="by_start">is charged at the rate it started in</option>
               <option value="split">is split: normal rate until closing, after-hours rate after</option>
             </Select>
@@ -276,15 +276,15 @@ function HoursSettings({ s }: { s: AppSettings }) {
               <input
                 type="checkbox"
                 checked={!!h}
-                onChange={(e) => up((x) => void (x.rateCard.businessHours[d] = e.target.checked ? { open: '08:00', close: '17:00' } : null))}
+                onChange={({ target: { checked } }) => up((x) => void (x.rateCard.businessHours[d] = checked ? { open: '08:00', close: '17:00' } : null))}
               />
               <span>{DAY_NAMES[d]}</span>
             </label>
             {h ? (
               <>
-                <Input type="time" value={h.open} onChange={(e) => up((x) => void (x.rateCard.businessHours[d] = { ...h, open: e.target.value }))} style={{ width: 120 }} />
+                <Input type="time" value={h.open} onChange={({ target: { value } }) => up((x) => void (x.rateCard.businessHours[d] = { ...h, open: value }))} style={{ width: 120 }} />
                 <span>–</span>
-                <Input type="time" value={h.close} onChange={(e) => up((x) => void (x.rateCard.businessHours[d] = { ...h, close: e.target.value }))} style={{ width: 120 }} />
+                <Input type="time" value={h.close} onChange={({ target: { value } }) => up((x) => void (x.rateCard.businessHours[d] = { ...h, close: value }))} style={{ width: 120 }} />
               </>
             ) : (
               <span className="muted small">closed</span>
@@ -332,15 +332,15 @@ function ScheduleSettings({ s }: { s: AppSettings }) {
     <>
       <div className="grid2">
         <Field label="Calendar shows from">
-          <Input type="time" value={sc.dayStart} onChange={(e) => up((x) => void (x.schedule.dayStart = e.target.value))} />
+          <Input type="time" value={sc.dayStart} onChange={({ target: { value } }) => up((x) => void (x.schedule.dayStart = value))} />
         </Field>
         <Field label="…until">
-          <Input type="time" value={sc.dayEnd} onChange={(e) => up((x) => void (x.schedule.dayEnd = e.target.value))} />
+          <Input type="time" value={sc.dayEnd} onChange={({ target: { value } }) => up((x) => void (x.schedule.dayEnd = value))} />
         </Field>
       </div>
       <div className="grid3">
         <Field label="Usual visit length">
-          <Select value={sc.defaultDurationMin} onChange={(e) => up((x) => void (x.schedule.defaultDurationMin = Number(e.target.value)))}>
+          <Select value={sc.defaultDurationMin} onChange={({ target: { value } }) => up((x) => void (x.schedule.defaultDurationMin = Number(value)))}>
             {[30, 45, 60, 90, 120, 180].map((m) => (
               <option key={m} value={m}>
                 {formatDuration(m)}
@@ -349,7 +349,7 @@ function ScheduleSettings({ s }: { s: AppSettings }) {
           </Select>
         </Field>
         <Field label="Travel buffer">
-          <Select value={sc.bufferMin} onChange={(e) => up((x) => void (x.schedule.bufferMin = Number(e.target.value)))}>
+          <Select value={sc.bufferMin} onChange={({ target: { value } }) => up((x) => void (x.schedule.bufferMin = Number(value)))}>
             {[0, 15, 20, 30, 45, 60].map((m) => (
               <option key={m} value={m}>
                 {m ? `${m} min` : 'none'}
@@ -358,7 +358,7 @@ function ScheduleSettings({ s }: { s: AppSettings }) {
           </Select>
         </Field>
         <Field label="Start times on">
-          <Select value={sc.slotStepMin} onChange={(e) => up((x) => void (x.schedule.slotStepMin = Number(e.target.value)))}>
+          <Select value={sc.slotStepMin} onChange={({ target: { value } }) => up((x) => void (x.schedule.slotStepMin = Number(value)))}>
             <option value={15}>:15s</option>
             <option value={30}>:30s</option>
             <option value={60}>the hour</option>
@@ -434,7 +434,7 @@ function VaultSettings({ s }: { s: AppSettings }) {
   return (
     <>
       <Field label="Lock the vault after">
-        <Select value={s.vault.autoLockMinutes} onChange={(e) => up((x) => void (x.vault.autoLockMinutes = Number(e.target.value)))}>
+        <Select value={s.vault.autoLockMinutes} onChange={({ target: { value } }) => up((x) => void (x.vault.autoLockMinutes = Number(value)))}>
           {[2, 5, 10, 15, 30, 60].map((m) => (
             <option key={m} value={m}>
               {m} minutes of inactivity

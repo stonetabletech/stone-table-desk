@@ -46,8 +46,15 @@ export function GoogleSettings() {
     <div className="stack">
       <div className="small">
         Shows your personal calendars as busy time, puts bookings in your Google Calendar, and keeps clients in sync with Google Contacts. You need a free Google
-        OAuth client ID once — the step-by-step is in <b>docs/SETUP.md</b>.
+        OAuth client ID once — the step-by-step is in <b>docs/SETUP.md</b>. Connect Google on your phone: bookings made on any computer reach your calendar
+        through it. Connect it on your own computer too if you want to see your personal calendar there.
       </div>
+      {isSharedDevice() ? (
+        <div className="callout small">
+          This is a shared computer. Connecting Google signs this browser in to your Google account, and signing out of Stone Table Desk does not sign you out of
+          Google. Skip it here, or sign out of Google in this browser when you’re done.
+        </div>
+      ) : null}
       <SText label="Google OAuth client ID" value={s.google.clientId} placeholder="1234-abc.apps.googleusercontent.com" onSave={(v) => updateSettings((x) => void (x.google.clientId = v.trim()))} />
       <div className="row wrap">
         {connected ? <Badge tone={hasValidToken() ? 'good' : 'warning'}>{hasValidToken() ? 'Connected' : 'Connected — sign-in expired'}</Badge> : <Badge>Not connected</Badge>}
@@ -81,7 +88,7 @@ export function GoogleSettings() {
           {cals ? (
             <div className="stack-sm">
               <Field label="Put bookings in" hint="Your business appointments are written to this calendar.">
-                <Select value={s.google.businessCalendarId} onChange={(e) => updateSettings((x) => void (x.google.businessCalendarId = e.target.value))}>
+                <Select value={s.google.businessCalendarId} onChange={({ target: { value } }) => updateSettings((x) => void (x.google.businessCalendarId = value))}>
                   {cals
                     .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
                     .map((c) => (
@@ -140,9 +147,10 @@ export function GoogleSettings() {
               <Select
                 value={s.google.contactsGroup}
                 onChange={(e) => {
-                  const g = groups.find((x) => x.resourceName === e.target.value);
+                  const value = e.target.value; // read now: the save below runs after a database read
+                  const g = groups.find((x) => x.resourceName === value);
                   void updateSettings((x) => {
-                    x.google.contactsGroup = e.target.value;
+                    x.google.contactsGroup = value;
                     x.google.contactsGroupName = g?.formattedName ?? g?.name ?? '';
                   });
                 }}

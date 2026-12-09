@@ -22,6 +22,12 @@ export function settingsSnapshot(): AppSettings {
   return cached ?? defaultSettings();
 }
 
+/**
+ * Read-modify-write of the business settings, atomic with the sync outbox.
+ * `mutate` runs AFTER a database read, so never read a form field inside it (e.target.value):
+ * by then React has reset the field to its old value. Read it first, e.g.
+ * `onChange={({ target: { value } }) => updateSettings((s) => void (s.x = value))}`.
+ */
 export async function updateSettings(mutate: (s: AppSettings) => void): Promise<AppSettings> {
   let next!: AppSettings;
   await db.transaction('rw', db.settings, db.outbox, async () => {
