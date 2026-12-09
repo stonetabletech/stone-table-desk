@@ -72,22 +72,61 @@ const toISO = (t: GEventTime, endOfAllDay = false) => {
   return local.toISOString();
 };
 
-/** Pulls events for the date range into the local cache (so they also show offline). */
-export async function refreshExternalEvents(from: Date, to: Date): Promise<number> {
+export interface CalendarReadResult {
+  calendar: string;
+  /** false = not ticked as busy time (and not the bookings calendar), so not read */
+  included: boolean;
+  events?: number;
+  error?: string;
+}
+export interface RefreshResult {
+  total: number;
+  calendars: CalendarReadResult[];
+}
+
+/** "Google API 403: {…"message": "Insufficient permission"…}" → "Google said (403): Insufficient permission" */
+export function googleErrorText(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const status = msg.match(/^Google API (\d+)/)?.[1];
+  const detail = msg.match(/"message":\s*"([^"]+)"/)?.[1];
+  return status ? `Google said (${status}): ${detail ?? msg.slice(0, 120)}` : msg;
+}
+
+/**
+ * Pulls events for the date range into the local cache (so they also show offline). Each
+ * calendar is read separately: one that can't be read doesn't stop the others.
+ */
+export async function refreshExternalEvents(from: Date, to: Date): Promise<RefreshResult> {
   const s = await getSettings();
-  const calendars = await listCalendars().catch((e) => {
-    throw e;
-  });
+  const calendars = await listCalendars();
   // Settings store your main calendar as "primary"; Google lists it under your email address.
   const keyOf = (c: GCalendar) => (c.primary ? 'primary' : c.id);
   const ticked = s.google.busyCalendarIds;
   const business = s.google.businessCalendarId || 'primary';
-  const wanted = calendars.filter((c) =>
-    ticked.length ? ticked.includes(keyOf(c)) || ticked.includes(c.id) || keyOf(c) === business || c.id === business : c.primary || c.id === business,
-  );
+  const isBusiness = (c: GCalendar) => keyOf(c) === business || c.id === business;
+  /** Ticked under "count as busy time" (nothing ticked = main + bookings calendar). */
+  const countsAsBusy = (c: GCalendar) => (ticked.length ? ticked.includes(keyOf(c)) || ticked.includes(c.id) || isBusiness(c) : !!c.primary || isBusiness(c));
+  // Your main calendar always shows; if it isn't ticked its events just don't block free slots.
+  const wanted = calendars.filter((c) => c.primary || countsAsBusy(c));
   const events: ExternalEvent[] = [];
-  for (const cal of wanted) {
-    const items = await fetchEvents(cal.id, from, to);
+  const results: CalendarReadResult[] = [];
+  const readOk: string[] = [];
+  for (const cal of calendars) {
+    const label = `${cal.summary}${cal.primary ? ' (main)' : ''}`;
+    if (!wanted.includes(cal)) {
+      results.push({ calendar: label, included: false });
+      continue;
+    }
+    let items: GEvent[];
+    try {
+      items = await fetchEvents(cal.id, from, to);
+    } catch (e) {
+      if (e instanceof GoogleAuthError) throw e;
+      results.push({ calendar: label, included: true, error: googleErrorText(e) });
+      continue;
+    }
+    readOk.push(cal.id);
+    results.push({ calendar: label, included: true, events: items.filter((e) => e.status !== 'cancelled').length });
     for (const e of items) {
       if (e.status === 'cancelled') continue;
       const allDay = !e.start.dateTime;
@@ -102,19 +141,23 @@ export async function refreshExternalEvents(from: Date, to: Date): Promise<numbe
         start: toISO(e.start),
         end: toISO(e.end, true),
         allDay,
-        busy: e.transparency !== 'transparent',
+        busy: e.transparency !== 'transparent' && countsAsBusy(cal),
         appointmentId: e.extendedProperties?.private?.sttAppointmentId ?? null,
         htmlLink: e.htmlLink,
       });
     }
   }
+  // A calendar that couldn't be read keeps what was downloaded last time.
+  const failed = new Set(wanted.map((c) => c.id).filter((id) => !readOk.includes(id)));
   await db.transaction('rw', db.externalEvents, async () => {
-    const old = await db.externalEvents.where('start').between(from.toISOString(), to.toISOString(), true, true).primaryKeys();
+    const old = (await db.externalEvents.where('start').between(from.toISOString(), to.toISOString(), true, true).toArray())
+      .filter((e) => !failed.has(e.calendarId))
+      .map((e) => e.id);
     await db.externalEvents.bulkDelete(old);
     await db.externalEvents.bulkPut(events);
   });
   await setMeta('gcal.lastSync', new Date().toISOString());
-  return events.length;
+  return { total: events.length, calendars: results };
 }
 
 async function eventBody(appt: Appointment) {

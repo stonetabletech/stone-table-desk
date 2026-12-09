@@ -24,7 +24,7 @@ import { Page } from '../../app/Page';
 import { useClients, useNow, useOnline } from '../../data/hooks';
 import { useSettings } from '../../data/settings';
 import { connectGoogle, hasValidToken, isGoogleConfigured } from '../../integrations/google/auth';
-import { refreshExternalEvents } from '../../integrations/google/calendar';
+import { googleErrorText, refreshExternalEvents, type CalendarReadResult } from '../../integrations/google/calendar';
 import { Badge, Button, Chip, cx, Sheet, Spinner } from '../../components/ui';
 import { on, toast } from '../../lib/events';
 import { busyIntervals, suggestSlots, useAppointmentsBetween, useExternalBetween, workWindow } from './shared';
@@ -51,14 +51,20 @@ export function CalendarPage() {
   const ext = useExternalBetween(rangeFrom, rangeTo);
 
   const inFlight = useRef(false);
+  const [unreadable, setUnreadable] = useState<CalendarReadResult[]>([]);
   const refresh = async (quiet = false) => {
     if (!isGoogleConfigured() || !navigator.onLine || inFlight.current) return;
     inFlight.current = true;
     setSyncing(true);
     try {
-      await refreshExternalEvents(addDays(rangeFrom, -1), addDays(rangeTo, 1));
+      const r = await refreshExternalEvents(addDays(rangeFrom, -1), addDays(rangeTo, 1));
+      setUnreadable(r.calendars.filter((c) => c.error));
+      if (!quiet) {
+        const read = r.calendars.filter((c) => c.included && !c.error).map((c) => c.calendar);
+        toast(`Google Calendar: ${r.total} event${r.total === 1 ? '' : 's'} from ${read.join(', ') || 'no calendars'}`, 'success');
+      }
     } catch (e) {
-      if (!quiet) toast(e instanceof Error ? e.message : 'Google Calendar refresh failed', 'error');
+      if (!quiet) toast(googleErrorText(e), 'error');
     } finally {
       inFlight.current = false;
       setSyncing(false);
@@ -102,6 +108,11 @@ export function CalendarPage() {
           </Button>
           <Button onClick={() => setSlotSheet(true)}>🔎 Next free slot</Button>
         </div>
+        {unreadable.map((c) => (
+          <div key={c.calendar} className="callout small">
+            Couldn’t read your “{c.calendar}” calendar from Google. {c.error}
+          </div>
+        ))}
         {needsReconnect ? (
           <div className="callout small row wrap">
             <span className="grow">Google’s sign-in has expired (it lasts an hour), so your personal calendar isn’t showing.</span>

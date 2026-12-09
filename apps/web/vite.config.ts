@@ -22,7 +22,7 @@ for (const mode of ['production', 'development']) {
 export default defineConfig({
   base,
   define: {
-    __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.1.0'),
+    __APP_VERSION__: JSON.stringify(`${process.env.npm_package_version ?? '0.1.0'} · ${(process.env.GITHUB_SHA ?? 'local').slice(0, 7)}`),
   },
   plugins: [
     react(),

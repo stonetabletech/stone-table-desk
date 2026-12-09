@@ -6,7 +6,7 @@ import { useSettings, updateSettings, setPrefs } from '../../data/settings';
 import { usePrefs, useClients } from '../../data/hooks';
 import { db, getMeta } from '../../data/db';
 import { connectGoogle, disconnectGoogle, hasValidToken, isGoogleConfigured } from '../../integrations/google/auth';
-import { listCalendars, refreshExternalEvents, type GCalendar } from '../../integrations/google/calendar';
+import { listCalendars, refreshExternalEvents, type GCalendar, type RefreshResult } from '../../integrations/google/calendar';
 import { importContacts, listConnections, listContactGroups, personDisplayName, personInGroup, pullLinkedContacts, type GGroup, type GPerson } from '../../integrations/google/contacts';
 import { apiKeyProblem, cloudConfig, cloudSignIn, cloudUser, hasBuiltInCloud, normaliseSupabaseUrl, queueFullUpload, syncNow } from '../../sync/cloud';
 import { isSharedDevice, signOutAndErase } from '../../sync/device';
@@ -28,6 +28,7 @@ export function GoogleSettings() {
   const [people, setPeople] = useState<GPerson[] | null>(null);
   const [pick, setPick] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [report, setReport] = useState<RefreshResult | null>(null);
   const connected = isGoogleConfigured();
   const linked = useMemo(() => new Set(clients.map((c) => c.google?.resourceName).filter(Boolean) as string[]), [clients]);
 
@@ -128,13 +129,26 @@ export function GoogleSettings() {
                 busy={busy === 'refresh'}
                 onClick={() =>
                   run('refresh', async () => {
-                    const n = await refreshExternalEvents(new Date(Date.now() - 7 * 86_400_000), new Date(Date.now() + 60 * 86_400_000));
-                    toast(`Loaded ${n} events`, 'success');
+                    setReport(null);
+                    setReport(await refreshExternalEvents(new Date(Date.now() - 7 * 86_400_000), new Date(Date.now() + 60 * 86_400_000)));
                   })
                 }
               >
                 Refresh events now
               </Button>
+              {report ? (
+                <div className="callout small">
+                  <div>
+                    <b>{report.total}</b> event{report.total === 1 ? '' : 's'} downloaded (last week to 2 months ahead):
+                  </div>
+                  {report.calendars.map((c) => (
+                    <div key={c.calendar}>
+                      {c.error ? '⚠️' : c.included ? '✓' : '–'} {c.calendar}:{' '}
+                      {c.error ? `couldn’t read it. ${c.error}` : c.included ? `${c.events} event${c.events === 1 ? '' : 's'}` : 'not shown (not ticked above)'}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
