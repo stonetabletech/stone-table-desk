@@ -21,13 +21,33 @@ let clientKey = '';
 let syncing = false;
 let timer: number | undefined;
 
+/**
+ * The project URL is just "https://<ref>.supabase.co". People often paste the REST endpoint
+ * ("…/rest/v1/") or the dashboard address, which makes every call fail with
+ * "Invalid path specified in request URL". Returns null when it isn't a usable address.
+ */
+export function normaliseSupabaseUrl(raw: string): string | null {
+  let s = raw.trim();
+  if (!s) return null;
+  const dashboard = s.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+  if (dashboard) return `https://${dashboard[1]!.toLowerCase()}.supabase.co`;
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
+  try {
+    const u = new URL(s);
+    return u.hostname.includes('.') || u.hostname === 'localhost' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getSupabase(): Promise<SupabaseClient | null> {
   const p = getPrefs();
-  if (!p.supabaseUrl || !p.supabaseAnonKey) return null;
-  const key = `${p.supabaseUrl}|${p.supabaseAnonKey}`;
+  const url = normaliseSupabaseUrl(p.supabaseUrl ?? '');
+  if (!url || !p.supabaseAnonKey) return null;
+  const key = `${url}|${p.supabaseAnonKey}`;
   if (!client || key !== clientKey) {
     const { createClient } = await import('@supabase/supabase-js');
-    client = createClient(p.supabaseUrl, p.supabaseAnonKey, {
+    client = createClient(url, p.supabaseAnonKey.trim(), {
       auth: { persistSession: true, autoRefreshToken: true, storageKey: 'stt.supabase.auth' },
     });
     clientKey = key;
@@ -43,13 +63,39 @@ export async function cloudUser(): Promise<{ id: string; email?: string } | null
   return u ? { id: u.id, email: u.email ?? undefined } : null;
 }
 
-export async function cloudSignIn(email: string, password: string, createAccount = false): Promise<void> {
+/** Signs in (or creates the account). Returns false when Supabase wants the email confirmed first. */
+export async function cloudSignIn(email: string, password: string, createAccount = false): Promise<boolean> {
   const supa = await getSupabase();
-  if (!supa) throw new Error('Enter your Supabase project URL and anon key first.');
+  if (!supa) throw new Error('Enter your Supabase project URL and publishable key first.');
   const res = createAccount
     ? await supa.auth.signUp({ email, password })
     : await supa.auth.signInWithPassword({ email, password });
-  if (res.error) throw res.error;
+  if (res.error) {
+    if (/email not confirmed/i.test(res.error.message)) {
+      throw new Error('Supabase is waiting for this email address to be confirmed. Turn off “Confirm email” in Supabase (Authentication → Sign In / Providers → Email), then sign in again.');
+    }
+    throw res.error;
+  }
+  return !!res.data.session;
+}
+
+/**
+ * Only the publishable (or legacy anon) key belongs on a phone. A secret / service_role key bypasses
+ * all security rules, so refuse it.
+ */
+export function apiKeyProblem(key: string): string | null {
+  const k = key.trim();
+  if (!k) return null;
+  if (k.startsWith('sb_secret_')) return 'That is the SECRET key — never put it in the app. Copy the publishable key (starts with sb_publishable_).';
+  if (k.startsWith('eyJ')) {
+    try {
+      const payload = JSON.parse(atob(k.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/'))) as { role?: string };
+      if (payload.role === 'service_role') return 'That is the service_role (secret) key — never put it in the app. Copy the anon / publishable key instead.';
+    } catch {
+      /* not a JWT we can read; let Supabase decide */
+    }
+  }
+  return null;
 }
 
 export async function cloudSignOut(): Promise<void> {

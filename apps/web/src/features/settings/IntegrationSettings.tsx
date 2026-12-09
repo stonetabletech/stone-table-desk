@@ -8,7 +8,7 @@ import { db, getMeta } from '../../data/db';
 import { connectGoogle, disconnectGoogle, hasValidToken, isGoogleConfigured } from '../../integrations/google/auth';
 import { listCalendars, refreshExternalEvents, type GCalendar } from '../../integrations/google/calendar';
 import { importContacts, listConnections, listContactGroups, personDisplayName, personInGroup, pullLinkedContacts, type GGroup, type GPerson } from '../../integrations/google/contacts';
-import { cloudSignIn, cloudSignOut, cloudUser, queueFullUpload, syncNow } from '../../sync/cloud';
+import { apiKeyProblem, cloudSignIn, cloudSignOut, cloudUser, normaliseSupabaseUrl, queueFullUpload, syncNow } from '../../sync/cloud';
 import { retryAllTasks } from '../../sync/tasks';
 import { on, toast } from '../../lib/events';
 import { useSyncStatus } from '../../app/Page';
@@ -288,8 +288,37 @@ export function CloudSettings() {
         catches up automatically whenever you're back online. Uses a free Supabase project; setup is in <b>docs/SETUP.md</b>. Passwords in the vault are encrypted
         before they leave the phone.
       </div>
-      <SText label="Supabase project URL" value={prefs.supabaseUrl} placeholder="https://xxxx.supabase.co" onSave={(v) => setPrefs({ supabaseUrl: v.trim() })} />
-      <SText label="Supabase anon (public) key" value={prefs.supabaseAnonKey} onSave={(v) => setPrefs({ supabaseAnonKey: v.trim() })} />
+      <SText
+        label="Supabase project URL"
+        value={prefs.supabaseUrl}
+        placeholder="https://xxxx.supabase.co"
+        inputMode="url"
+        autoCapitalize="off"
+        hint="From Supabase → Project Settings → Data API. Just the https://….supabase.co part; anything after it is removed."
+        onSave={(v) => {
+          if (!v.trim()) return setPrefs({ supabaseUrl: '' });
+          const url = normaliseSupabaseUrl(v);
+          if (!url) {
+            toast('That doesn’t look like a Supabase project URL. It should look like https://abcdefgh.supabase.co', 'error');
+            return;
+          }
+          setPrefs({ supabaseUrl: url });
+        }}
+      />
+      <SText
+        label="Supabase publishable key"
+        value={prefs.supabaseAnonKey}
+        placeholder="sb_publishable_…"
+        hint="From Supabase → Project Settings → API Keys. Older projects call it the “anon public” key. Never the secret key."
+        onSave={(v) => {
+          const problem = apiKeyProblem(v);
+          if (problem) {
+            toast(problem, 'error');
+            return;
+          }
+          setPrefs({ supabaseAnonKey: v.trim() });
+        }}
+      />
 
       {configured ? (
         user === undefined ? (
@@ -341,10 +370,15 @@ export function CloudSettings() {
                 disabled={!email || password.length < 8}
                 onClick={() =>
                   run('create', async () => {
-                    await cloudSignIn(email, password, true);
+                    const signedIn = await cloudSignIn(email, password, true);
                     setUser(await cloudUser());
                     setPassword('');
-                    toast('Account created — check your email if Supabase asks you to confirm it', 'success');
+                    if (signedIn) toast('Account created — you are signed in', 'success');
+                    else
+                      toast(
+                        'Account created, but Supabase wants the email confirmed first. Turn off “Confirm email” in Supabase (Authentication → Sign In / Providers → Email), then tap Sign in.',
+                        'info',
+                      );
                   })
                 }
               >

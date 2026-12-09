@@ -104,6 +104,13 @@ begin
   return n;
 end $$;
 
+-- Explicit permissions (don't rely on project defaults): signed-in users may read (RLS still limits
+-- them to their own org) and push; anonymous visitors get nothing.
+grant usage on schema public to authenticated;
+grant select on public.orgs, public.org_members, public.records to authenticated;
+revoke all on public.orgs, public.org_members, public.records from anon;
+revoke all on function public.push_records(jsonb) from public, anon;
+revoke all on function public.current_org() from public, anon;
 grant execute on function public.push_records(jsonb) to authenticated;
 grant execute on function public.current_org() to authenticated;
 
@@ -141,3 +148,6 @@ create or replace view public.v_payments with (security_invoker = true) as
 select org_id, data->>'id' as id, data->>'clientId' as client_id, data->>'invoiceId' as invoice_id,
        (data->>'date')::date as date, (data->>'amount')::bigint / 100.0 as amount, data->>'method' as method
 from public.records where kind = 'payments' and not deleted;
+
+grant select on public.v_clients, public.v_invoices, public.v_payments to authenticated;
+revoke all on public.v_clients, public.v_invoices, public.v_payments from anon;

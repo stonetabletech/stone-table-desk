@@ -111,14 +111,23 @@ This gives you a free "OAuth client ID". It lets the app, and only the app, ask 
 
 ## 6. Cloud sync (backup + use on more than one device)
 
-1. Create a free account at **supabase.com** → **New project** (region: closest to you, e.g. *Cape Town* if offered, else *Frankfurt* or *London*). Save the database password somewhere safe.
-2. In the project: **SQL Editor → New query** → paste everything from [`supabase/migrations/0001_sync.sql`](../supabase/migrations/0001_sync.sql) → **Run**.
-3. **Authentication → Sign In / Providers → Email**: leave it on. For simplicity, switch **Confirm email** off (you are the only user).
-4. **Project Settings → API**: copy the **Project URL** and the **anon public** key.
-5. In the app: **Settings → Cloud sync** → paste both → **Create account** (your email and a strong password) → tick **Sync this device**.
-6. On any other device, do step 5 with **Sign in** instead.
+1. Create a free account at **supabase.com** (signing in with GitHub is easiest) → **New project**.
+   - **Organization**: create one called `Stone Table Tech Solutions`, plan **Free**.
+   - **Project name**: `stone-table-desk`. **Database password**: click **Generate a password** and save it in your password manager (the app never needs it).
+   - **Region**: an EU region such as **Frankfurt** or **Ireland** (there is no South African region; the EU's GDPR is generally regarded as adequate protection under POPIA when clients' personal details are stored abroad).
+   - Click **Create new project** and wait a minute or two.
+2. **SQL Editor → New query** → open [`supabase/migrations/0001_sync.sql`](../supabase/migrations/0001_sync.sql) on GitHub, click the **copy** button (top right of the file), paste it into the editor → **Run**. If Supabase warns about "destructive operations", that is the script safely replacing its own rules: click **Run this query**. You should see "Success. No rows returned".
+3. **Authentication → Sign In / Providers → Email**: keep Email on, and switch **Confirm email** off → **Save** (you are the only user, and the confirmation link would not open the app correctly).
+4. Copy two things into a note on your phone:
+   - **Project URL**: **Project Settings → Data API** (looks like `https://abcdefgh.supabase.co`). Copy only up to `.supabase.co`, not any `/rest/v1/` after it (the app now trims that off for you).
+   - **Publishable key**: **Project Settings → API Keys** (starts with `sb_publishable_`; older projects show an **anon public** key starting `eyJ` instead). **Never** copy the *secret* / *service_role* key; the app refuses it.
+5. In the app on your phone: **More → Settings → Cloud sync & backup** → paste the URL and key → enter your email and a strong new password → **Create account** → tick **Sync this device**.
+6. Back in Supabase, lock the door behind you: **Authentication → Sign In / Providers** → switch **Allow new users to sign up** off → **Save**. (Your account keeps working; nobody else can create one.)
+7. On any other device, do step 5 with **Sign in** instead of Create account.
 
-The app syncs whenever it opens, every few minutes, after changes, and the moment you're back online.
+The app syncs whenever it opens, every few minutes, after changes, and the moment you're back online. To check it worked: Supabase → **Table Editor → records** shows a row for each client, job, invoice and so on.
+
+> The free plan pauses a project after about a week with no activity. Normal daily use keeps it awake; if it ever pauses, open the project in Supabase and click **Restore**. Nothing is lost, and the phone keeps working offline in the meantime.
 
 ## 7. Claude AI search (optional)
 
